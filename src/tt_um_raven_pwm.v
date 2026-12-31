@@ -146,10 +146,14 @@ module tt_um_raven_pwm (
         if (!rst_n) begin led <= 0; lsync <= 0; end
         else begin led <= {g < lb, g < lg, g < lr} ^ {3{lctl[2]}}; lsync <= lend; end
 
+    // SYNC 先過正反器再輸出：直接解碼 cnt == 0 會在計數器進位時冒出毛刺
+    reg sync;
+    always @(posedge clk or negedge rst_n) if (!rst_n) sync <= 0; else sync <= go & last;
+
     reg half;
     always @(posedge clk or negedge rst_n) if (!rst_n) half <= 0; else half <= ~half;
 
-    assign uo_out  = {go, half, tx[7], raw, go & (cnt == 0), ~armed, l & armed & fault_n, h & armed & fault_n};
+    assign uo_out  = {go, half, tx[7], raw, sync, ~armed, l & armed & fault_n, h & armed & fault_n};
     assign uio_out = {cnt[3:0], lsync, led};
     assign uio_oe  = 8'hFF;
     wire _unused = &{uio_in, ui_in[7:4], 1'b0};
