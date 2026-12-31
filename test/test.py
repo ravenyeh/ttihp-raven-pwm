@@ -2,10 +2,12 @@
 import random
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import ClockCycles, FallingEdge, Timer
+from cocotb.triggers import ClockCycles, FallingEdge, RisingEdge, Timer
 
 SCLK, MOSI, CS_N, FAULT_N = 0, 1, 2, 3
 DUTY, TOP, DEAD, CTRL = 0, 1, 2, 3
+R, G, B, LED, RATE = 4, 5, 6, 7, 8
+LED_PERIOD = 4224
 
 
 class Chip:
@@ -167,3 +169,85 @@ async def test_led(dut):
         assert await c.read(a) == v
     await ClockCycles(dut.clk, 4224 * 2)
     assert await led_counts(dut) == [on_time(255), on_time(100), on_time(3)]
+
+
+@cocotb.test()
+async def test_narrow_and_full_duty(dut):
+    """Pulses shorter than the dead time vanish; limits of the duty range."""
+    c = await boot(dut)
+    await c.write(TOP, 63)
+    await c.write(DEAD, 7)
+    await c.write(DUTY, 1)
+    await c.write(CTRL, 3)
+    for duty, high, low in ((1, 0, 55), (8, 0, 48), (9, 1, 47), (55, 47, 1), (56, 48, 0), (63, 55, 0)):
+        await c.write(DUTY, duty)
+        assert await c.measure() == (64, high, low), f"DUTY={duty}"
+    await c.write(DEAD, 0)
+    await c.write(DUTY, 32)
+    assert await c.measure() == (64, 31, 31), "at least one clock of dead time"
+    await c.write(DEAD, 4)
+    await c.write(DUTY, 255)
+    await c.write(TOP, 255)
+    assert await c.measure() == (256, 250, 0), "TOP=255 cannot reach 100%"
+    await c.write(TOP, 254)
+    assert await c.measure() == (255, 255, 0), "TOP=254 reaches 100%"
+
+
+@cocotb.test()
+async def test_ena(dut):
+    c = await boot(dut)
+    await c.write(DUTY, 128)
+    await c.write(CTRL, 3)
+    await c.measure()
+    dut.ena.value = 0
+    await ClockCycles(dut.clk, 2)
+    for _ in range(600):
+        await FallingEdge(dut.clk)
+        assert c.out() & 3 == 0, "ena low must keep both outputs off"
+
+
+@cocotb.test()
+async def test_no_glitches(dut):
+    """Count every edge, also between clock edges. Matters for the gate-level run."""
+    c = await boot(dut)
+    for a, v in ((R, 255), (G, 200), (B, 90), (RATE, 0), (DUTY, 128), (CTRL, 3)):
+        await c.write(a, v)
+    await ClockCycles(dut.clk, 3 * LED_PERIOD)
+    edges = {}
+
+    async def count(name):
+        while True:
+            await RisingEdge(getattr(dut, name))
+            edges[name] += 1
+
+    pwm, led = ("pwm_h", "pwm_l", "raw", "sync"), ("led_r", "led_g", "led_b", "led_sync")
+    await FallingEdge(dut.clk)
+    tasks = []
+    for name in pwm + led:
+        edges[name] = 0
+        tasks.append(cocotb.start_soon(count(name)))
+    await ClockCycles(dut.clk, 4 * LED_PERIOD, FallingEdge)  # = 66 PWM periods
+    for t in tasks:
+        t.cancel()
+    expected = {**dict.fromkeys(pwm, 66), **dict.fromkeys(led, 4)}
+    wrong = {n: f"{edges[n]} instead of {expected[n]}" for n in edges if edges[n] != expected[n]}
+    assert not wrong, f"rising edges: {wrong}"
+
+
+@cocotb.test()
+async def test_led_off_and_invert(dut):
+    c = await boot(dut)
+    for a, v in ((R, 255), (G, 255), (B, 255), (RATE, 0), (LED, 1)):
+        await c.write(a, v)
+    await ClockCycles(dut.clk, 8 * LED_PERIOD)
+    lit = await led_counts(dut)
+    assert min(lit) > 0, "LEDs must fade in"
+    await c.write(LED, 5)  # on, inverted for common anode
+    await ClockCycles(dut.clk, LED_PERIOD)
+    assert max(await led_counts(dut)) < LED_PERIOD - min(lit), "inverted output must be low while lit"
+    await c.write(LED, 0)
+    await ClockCycles(dut.clk, 16 * LED_PERIOD)
+    assert await led_counts(dut) == [0, 0, 0], "LEDs must fade out"
+    await c.write(LED, 4)
+    await ClockCycles(dut.clk, LED_PERIOD)
+    assert await led_counts(dut) == [LED_PERIOD] * 3, "off and inverted must stay high"

@@ -33,6 +33,12 @@ At 50 MHz, TOP = 255 gives 195.3 kHz and TOP = 63 gives 781 kHz.
 
 If nothing appears, check `CLK_DIV2` first (clock and reset), then the ID, then `CNT0`-`CNT3`, then `RAW`.
 
+## Usage notes
+
+- **100% duty needs TOP = 254 or less.** The output is high while the counter is below DUTY, so with TOP = 255 the largest setting (DUTY = 255) still turns both outputs off for DEAD + 2 clocks in every period: 250 of 256 clocks high (97.7%) with the reset value DEAD = 4. For a steady high output, set TOP to 254 or less and DUTY above TOP.
+- **Filter `FAULT_N` on the board.** It acts without a clock and has no filter in the chip, so a very short low pulse locks the outputs until the next unlock command (CTRL = 3). Add a pull-up resistor and a small RC filter close to the pin. The filter also delays the shutdown, so keep it faster than your power stage needs.
+- **Do not share `MISO` with other SPI devices.** It is always driven, also while `CS_N` is high. Use a separate line or a buffer with an output enable.
+
 ## External hardware
 
 An SPI host such as an ESP32 or the demo board's RP2040, and an oscilloscope. The outputs are logic signals: add a gate driver and MOSFETs before driving any load.

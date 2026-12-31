@@ -23,6 +23,16 @@ module tb ();
   wire [7:0] uio_out;
   wire [7:0] uio_oe;
 
+  // Single-bit copies, so that the tests can wait for edges on one output:
+  wire pwm_h = uo_out[0];
+  wire pwm_l = uo_out[1];
+  wire sync = uo_out[3];
+  wire raw = uo_out[4];
+  wire led_r = uio_out[0];
+  wire led_g = uio_out[1];
+  wire led_b = uio_out[2];
+  wire led_sync = uio_out[3];
+
   // Replace tt_um_example with your module name:
   tt_um_raven_pwm user_project (
       .ui_in  (ui_in),    // Dedicated inputs
